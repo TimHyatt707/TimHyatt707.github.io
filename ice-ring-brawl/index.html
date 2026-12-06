@@ -579,17 +579,24 @@ function updateFinal(snap){const rows=snap.pl.map(e=>({id:String(e[0]),s:e[6]}))
   $('#fBtns').hidden=!Net.isHost;$('#fWait').textContent=Net.isHost?'':'Waiting for the host to start another match…'}
 
 /* ---------- main loop ---------- */
-let last=performance.now(),acc=0,sendT=0,hostMissing=0,uiT=0,sawHost=false;
-function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+let last=performance.now(),tickLast=performance.now(),acc=0,sendT=0,hostMissing=0,uiT=0,sawHost=false,curSnap=null;
+/* networking + host physics run here; called from rAF AND from a worker timer, so it keeps going when the tab is hidden */
+function tick(now){const dt=Math.min(.25,(now-tickLast)/1000);if(dt<.006)return;tickLast=now;
   try{
     readInput();let snap=null;
     if(Net.code){
-      if(Net.isHost){acc+=dt;let n=0;while(acc>=1/60&&n++<5){hostTick(1/60);acc-=1/60}snap=hostSnap();if(now-sendT>33){sendT=now;setPres({s:snap})}}
-      else{const hp=hostPeer();if(!hp){hostMissing+=dt;if(hostMissing>(sawHost?3:7)){leaveGame(sawHost?'The host left the game.':`No game found with code ${Net.code}.`)}}else{hostMissing=0;sawHost=true;snap=hp.p.s&&typeof hp.p.s==='object'?hp.p.s:null}
+      if(Net.isHost){acc+=dt;let n=0;while(acc>=1/60&&n++<20){hostTick(1/60);acc-=1/60}if(acc>1/60)acc=0;snap=hostSnap();if(now-sendT>33){sendT=now;setPres({s:snap})}}
+      else{const hp=hostPeer();if(!hp){hostMissing+=dt;if(hostMissing>(sawHost?4:10)){leaveGame(sawHost?'The host left the game.':`No game found with code ${Net.code}.`)}}else{hostMissing=0;sawHost=true;snap=hp.p.s&&typeof hp.p.s==='object'?hp.p.s:null}
         const s=myIn.join();if(s!==lastSent){lastSent=s;setPres({i:myIn})}}
     }
     if(Net.mode==='p2p')p2pFlush(now);
     if(snap&&snap.sq!==lastSq){lastSq=snap.sq;snapT=now}
+    curSnap=snap;
+  }catch(err){console.error(err)}}
+try{const wk=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),16)'],{type:'text/javascript'})));wk.onmessage=()=>tick(performance.now())}catch{setInterval(()=>tick(performance.now()),16)}
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  try{
+    tick(now);const snap=curSnap;
     const valid=snap&&snap.ph&&snap.ph!=='lobby'&&Array.isArray(snap.pl)&&Array.isArray(snap.bots);
     showScreen(!Net.code?'menu':!valid?'lobby':snap.ph==='mend'?'final':'game');
     if(valid)effects(snap);
